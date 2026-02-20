@@ -1,0 +1,1303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Budget Buddy - Impulse & ADHD Friendly</title>
+
+  <!-- PWA Meta -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#1a1a2e" />
+
+  <!-- iOS PWA Meta -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Budget Buddy" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="152x152" href="icons/icon-152.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
+  <link rel="apple-touch-icon" sizes="167x167" href="icons/icon-167.png" />
+
+  <!-- Splash screens for iOS -->
+  <meta name="apple-mobile-web-app-orientations" content="portrait" />
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { background: #1a1a2e; overflow-x: hidden; -webkit-text-size-adjust: 100%; }
+    #root { min-height: 100vh; min-height: 100dvh; }
+    /* iOS safe area support */
+    @supports (padding-top: env(safe-area-inset-top)) {
+      .app-header { padding-top: calc(16px + env(safe-area-inset-top)); }
+      .bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
+    }
+  </style>
+
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+const { useState, useEffect, useCallback, useRef } = React;
+
+const APP_VERSION = "4.0";
+
+// ============================================================
+// DEFAULT BUDGET DATA (empty template for new users)
+// ============================================================
+const DEFAULT_MONTHLY_BUDGETS = [
+  {
+    id: "month1", month: "Month 1", salary: 0,
+    expenses: []
+  },
+];
+
+const DEFAULT_RULES = [
+  { id: "r1", emoji: "\u{1F5D1}\uFE0F", text: "Delete shopping apps on weekdays", important: true, active: true },
+  { id: "r2", emoji: "\u23F1\uFE0F", text: "Set 30-min timer for any shopping. Pay. Close. No browsing.", important: true, active: true },
+  { id: "r3", emoji: "\u{1F4F8}", text: "24-hour screenshot rule for purchases over RM50", important: false, active: true },
+  { id: "r4", emoji: "\u{1F6AB}", text: "NO new BNPL/PayLater. ZERO. Not even 'just this once'.", important: false, active: true },
+  { id: "r5", emoji: "\u{1F4B0}", text: "Transfer savings FIRST on salary day, before anything else", important: false, active: true },
+  { id: "r6", emoji: "\u{1F9E0}", text: "You don't have a saving problem. You have a convenience spending problem.", important: false, active: true },
+  { id: "r7", emoji: "\u23F0", text: "Before buying: wait 10 seconds and take 3 deep breaths", important: false, active: true },
+  { id: "r8", emoji: "\u{1F4AD}", text: "Ask: will future-me thank present-me for this?", important: false, active: true },
+];
+
+const DEFAULT_DATA = {
+  version: APP_VERSION,
+  savingsGoalTotal: 0,
+  savings: [],
+  installments: [],
+  budgets: DEFAULT_MONTHLY_BUDGETS,
+  rules: DEFAULT_RULES,
+  wishlist: [],
+  impulseLog: [],
+  totalSaved: 0,
+};
+
+// ============================================================
+// UTILITIES
+// ============================================================
+const formatRM = (n) => `RM ${Math.round(n).toLocaleString("en-MY")}`;
+const formatRM2 = (n) => `RM ${n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const getLevel = (saved) => {
+  if (saved >= 15000) return { level: 6, title: "\u{1F48E} Diamond Saver", color: "#7C4DFF", next: 19700 };
+  if (saved >= 10000) return { level: 5, title: "\u{1F3C6} Gold Saver", color: "#FFB300", next: 15000 };
+  if (saved >= 7000) return { level: 4, title: "\u2B50 Silver Saver", color: "#90A4AE", next: 10000 };
+  if (saved >= 4000) return { level: 3, title: "\u{1F31F} Bronze Saver", color: "#A1887F", next: 7000 };
+  if (saved >= 1500) return { level: 2, title: "\u{1F331} Seedling", color: "#66BB6A", next: 4000 };
+  if (saved >= 100) return { level: 1, title: "\u{1F423} Beginner", color: "#42A5F5", next: 1500 };
+  return { level: 0, title: "\u{1F95A} Not Started", color: "#BDBDBD", next: 100 };
+};
+
+const STORAGE_KEY = "budget-buddy-v4";
+const loadData = () => {
+  try {
+    const v = localStorage.getItem(STORAGE_KEY);
+    if (v) {
+      const parsed = JSON.parse(v);
+      if (!parsed.savingsGoalTotal && parsed.savingsGoalTotal !== 0) {
+        parsed.savingsGoalTotal = parsed.savings ? parsed.savings.reduce((s,x) => s + x.target, 0) : 0;
+      }
+      return { ...DEFAULT_DATA, ...parsed };
+    }
+  } catch (e) {}
+  return { ...DEFAULT_DATA };
+};
+const saveData = (d) => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); } catch(e){} };
+
+const IMPULSE_QUESTIONS = [
+  { q: "Do you NEED this, or do you WANT this?", options: ["I need it", "I want it"], killAnswer: 1 },
+  { q: "Will you use this more than 3 times?", options: ["Yes, definitely", "Probably not"], killAnswer: 1 },
+  { q: "Are you buying this because you're bored, stressed, or tired?", options: ["No, I genuinely need it", "...maybe"], killAnswer: 1 },
+  { q: "Can you afford this WITHOUT touching your savings?", options: ["Yes", "No / I'd have to stretch"], killAnswer: 1 },
+  { q: "If you wait 24 hours, will you still want it?", options: ["Yes I'm sure", "Hmm maybe not"], killAnswer: 1 },
+  { q: "Does future-you thank present-you for this purchase?", options: ["Yes!", "Future me would be annoyed"], killAnswer: 1 },
+];
+
+const CATEGORY_COLORS = { fixed: "#90A4AE", living: "#4ECDC4", debt: "#FF6B6B" };
+const CATEGORY_LABELS = { fixed: "Fixed Bills", living: "Living", debt: "Debt/Installments" };
+
+// ============================================================
+// SHARED COMPONENTS
+// ============================================================
+const ConfettiEffect = ({ show }) => {
+  if (!show) return null;
+  const pieces = Array.from({ length: 30 }, (_, i) => ({
+    id: i, left: Math.random() * 100, delay: Math.random() * 0.5,
+    color: ["#FF6B6B","#4ECDC4","#FFE66D","#A8E6CF","#FF8B94","#7C4DFF"][Math.floor(Math.random()*6)],
+    size: Math.random() * 8 + 4,
+  }));
+  return (
+    <div style={{ position:"fixed",top:0,left:0,right:0,bottom:0,pointerEvents:"none",zIndex:999 }}>
+      {pieces.map(p => <div key={p.id} style={{ position:"absolute",left:`${p.left}%`,top:"-10px",width:p.size,height:p.size,borderRadius:p.size>8?"50%":"2px",backgroundColor:p.color,animation:`confettiFall 2s ${p.delay}s ease-in forwards` }} />)}
+    </div>
+  );
+};
+
+const ProgressBar = ({ value, max, color="#4ECDC4", height=12, showLabel=true }) => {
+  const pct = max > 0 ? Math.min((value / max) * 100, 100) : 0;
+  return (
+    <div style={{ width:"100%" }}>
+      <div style={{ width:"100%",height,borderRadius:height,backgroundColor:"rgba(255,255,255,0.15)",overflow:"hidden",position:"relative" }}>
+        <div style={{ width:`${pct}%`,height:"100%",borderRadius:height,background:`linear-gradient(90deg, ${color}, ${color}dd)`,transition:"width 0.8s cubic-bezier(0.4,0,0.2,1)",position:"relative",boxShadow:`0 0 10px ${color}66` }}>
+          {pct > 5 && <div style={{ position:"absolute",top:0,left:0,right:0,bottom:0,background:"linear-gradient(180deg,rgba(255,255,255,0.3) 0%,transparent 100%)",borderRadius:height }} />}
+        </div>
+      </div>
+      {showLabel && <div style={{ display:"flex",justifyContent:"space-between",fontSize:11,marginTop:3,opacity:0.7 }}><span>{formatRM(value)}</span><span>{Math.round(pct)}%</span></div>}
+    </div>
+  );
+};
+
+const TabButton = ({ active, onClick, icon, label }) => (
+  <button onClick={onClick} style={{
+    flex:1,padding:"8px 2px",border:"none",borderRadius:0,
+    backgroundColor:active?"rgba(255,255,255,0.15)":"transparent",
+    color:active?"#fff":"rgba(255,255,255,0.5)",
+    fontSize:9,fontWeight:active?700:400,cursor:"pointer",
+    display:"flex",flexDirection:"column",alignItems:"center",gap:2,
+    borderTop:active?"2px solid #FFE66D":"2px solid transparent",
+    transition:"all 0.2s",fontFamily:"'Nunito', sans-serif",
+  }}>
+    <span style={{ fontSize:16 }}>{icon}</span>
+    <span>{label}</span>
+  </button>
+);
+
+const Card = ({ children, style }) => (
+  <div style={{ background:"rgba(255,255,255,0.07)",borderRadius:16,padding:16,border:"1px solid rgba(255,255,255,0.1)",marginBottom:10,...style }}>
+    {children}
+  </div>
+);
+
+const InputField = ({ value, onChange, placeholder, type="text", style }) => (
+  <input value={value} onChange={onChange} placeholder={placeholder} type={type} style={{
+    width:"100%",padding:"10px 14px",borderRadius:10,border:"1px solid rgba(255,255,255,0.2)",
+    backgroundColor:"rgba(255,255,255,0.08)",color:"#fff",fontSize:14,outline:"none",fontFamily:"'Nunito', sans-serif",...style
+  }} />
+);
+
+const Btn = ({ onClick, children, color="linear-gradient(135deg,#4ECDC4,#44b3ab)", style, disabled }) => (
+  <button onClick={onClick} disabled={disabled} style={{
+    padding:"12px 20px",borderRadius:10,border:"none",background:color,color:"#fff",fontSize:13,fontWeight:700,cursor:disabled?"not-allowed":"pointer",opacity:disabled?0.4:1,fontFamily:"'Nunito', sans-serif",transition:"all 0.2s",...style
+  }}>
+    {children}
+  </button>
+);
+
+// ============================================================
+// MAIN APP
+// ============================================================
+function App() {
+  const [data, setData] = useState(() => loadData());
+  const [tab, setTab] = useState("impulse");
+  const [showConfetti, setShowConfetti] = useState(false);
+
+  // Impulse states
+  const [impulseStep, setImpulseStep] = useState(-1);
+  const [impulseItem, setImpulseItem] = useState("");
+  const [impulsePrice, setImpulsePrice] = useState("");
+  const [impulseScore, setImpulseScore] = useState(0);
+  const [impulseComplete, setImpulseComplete] = useState(false);
+
+  // Wishlist states
+  const [wishlistInput, setWishlistInput] = useState("");
+  const [wishlistPrice, setWishlistPrice] = useState("");
+
+  // Savings states
+  const [editingSavings, setEditingSavings] = useState(null);
+  const [editValue, setEditValue] = useState("");
+  const [editingTarget, setEditingTarget] = useState(null);
+  const [editTargetValue, setEditTargetValue] = useState("");
+  const [editingTotalTarget, setEditingTotalTarget] = useState(false);
+  const [totalTargetValue, setTotalTargetValue] = useState("");
+  const [addingSavingsMonth, setAddingSavingsMonth] = useState(false);
+  const [newSavingsMonth, setNewSavingsMonth] = useState("");
+  const [newSavingsTarget, setNewSavingsTarget] = useState("");
+  const [newSavingsNote, setNewSavingsNote] = useState("");
+  const [editingNote, setEditingNote] = useState(null);
+  const [editNoteValue, setEditNoteValue] = useState("");
+
+  // Budget states
+  const [selectedBudgetMonth, setSelectedBudgetMonth] = useState(0);
+  const [editingExpense, setEditingExpense] = useState(null);
+  const [editExpenseValue, setEditExpenseValue] = useState("");
+  const [editSalary, setEditSalary] = useState(false);
+  const [salaryValue, setSalaryValue] = useState("");
+  const [addingExpense, setAddingExpense] = useState(false);
+  const [newExpName, setNewExpName] = useState("");
+  const [newExpAmount, setNewExpAmount] = useState("");
+  const [newExpCategory, setNewExpCategory] = useState("living");
+  const [addingMonth, setAddingMonth] = useState(false);
+  const [newMonthName, setNewMonthName] = useState("");
+  const [editingMonthName, setEditingMonthName] = useState(false);
+  const [editMonthNameValue, setEditMonthNameValue] = useState("");
+
+  // Rules states
+  const [editingRule, setEditingRule] = useState(null);
+  const [editRuleText, setEditRuleText] = useState("");
+  const [addingRule, setAddingRule] = useState(false);
+  const [newRuleText, setNewRuleText] = useState("");
+  const [newRuleEmoji, setNewRuleEmoji] = useState("\u{1F4CC}");
+
+  // Debt states
+  const [editingDebt, setEditingDebt] = useState(null);
+  const [editDebtField, setEditDebtField] = useState(null);
+  const [editDebtValue, setEditDebtValue] = useState("");
+  const [addingDebt, setAddingDebt] = useState(false);
+  const [newDebtName, setNewDebtName] = useState("");
+  const [newDebtAmount, setNewDebtAmount] = useState("");
+  const [newDebtEndMonth, setNewDebtEndMonth] = useState("");
+  const [newDebtRemaining, setNewDebtRemaining] = useState("");
+  const [debtUndo, setDebtUndo] = useState(null); // { id, prevRemaining, timer }
+
+  // Settings states
+  const [showSettings, setShowSettings] = useState(false);
+
+  // Drag reorder state for budget months
+  const [dragMonthIdx, setDragMonthIdx] = useState(null);
+
+  // Onboarding states
+  const [showOnboarding, setShowOnboarding] = useState(() => !localStorage.getItem(STORAGE_KEY));
+  const isNewUser = data.savings.length === 0 && data.budgets.every(b => b.salary === 0 && b.expenses.length === 0) && data.installments.length === 0;
+
+  const updateData = useCallback((nd) => { setData(nd); saveData(nd); }, []);
+  const triggerConfetti = () => { setShowConfetti(true); setTimeout(() => setShowConfetti(false), 2500); };
+
+  // --- Impulse ---
+  const startImpulseCheck = () => { if (!impulseItem.trim()) return; setImpulseStep(0); setImpulseScore(0); setImpulseComplete(false); };
+  const answerImpulse = (qi, ai) => {
+    const ns = impulseScore + (ai === IMPULSE_QUESTIONS[qi].killAnswer ? 1 : 0);
+    setImpulseScore(ns);
+    if (qi < IMPULSE_QUESTIONS.length - 1) { setImpulseStep(qi + 1); }
+    else {
+      setImpulseComplete(true);
+      const entry = { item: impulseItem, price: parseFloat(impulsePrice)||0, score: ns, passed: ns<=1, date: new Date().toISOString() };
+      if (ns >= 2) triggerConfetti();
+      updateData({ ...data, impulseLog: [entry, ...(data.impulseLog||[]).slice(0,49)] });
+    }
+  };
+  const resetImpulse = () => { setImpulseStep(-1); setImpulseItem(""); setImpulsePrice(""); setImpulseScore(0); setImpulseComplete(false); };
+  const addToWishlistFromImpulse = () => {
+    const item = { id: Date.now().toString(), name: impulseItem, price: parseFloat(impulsePrice)||0, date: new Date().toISOString(), bought: false };
+    updateData({ ...data, wishlist: [item, ...(data.wishlist||[])] });
+    resetImpulse(); setTab("wishlist");
+  };
+
+  // --- Savings ---
+  const savingsGoalTotal = data.savingsGoalTotal || 0;
+  const totalSaved = data.savings.reduce((s,x) => s + (x.actual||0), 0);
+  const totalTarget = data.savings.reduce((s,x) => s + x.target, 0);
+  const levelInfo = getLevel(totalSaved);
+
+  const updateSavingsActual = (id, val) => {
+    const ns = data.savings.map(s => s.id===id ? { ...s, actual: parseFloat(val)||0, done: parseFloat(val)>0 } : s);
+    const nt = ns.reduce((s,x)=>s+(x.actual||0),0);
+    updateData({ ...data, savings: ns, totalSaved: nt });
+    if (nt > totalSaved && nt >= 1000) triggerConfetti();
+    setEditingSavings(null); setEditValue("");
+  };
+
+  const updateSavingsTarget = (id, val) => {
+    const ns = data.savings.map(s => s.id===id ? { ...s, target: parseFloat(val)||0 } : s);
+    updateData({ ...data, savings: ns });
+    setEditingTarget(null); setEditTargetValue("");
+  };
+
+  const updateTotalSavingsGoal = (val) => {
+    updateData({ ...data, savingsGoalTotal: parseFloat(val)||0 });
+    setEditingTotalTarget(false); setTotalTargetValue("");
+  };
+
+  const addSavingsMonth = () => {
+    if (!newSavingsMonth.trim()) return;
+    const newEntry = {
+      id: "s_" + Date.now(),
+      month: newSavingsMonth,
+      target: parseFloat(newSavingsTarget) || 0,
+      actual: 0,
+      done: false,
+      note: newSavingsNote || ""
+    };
+    updateData({ ...data, savings: [...data.savings, newEntry] });
+    setAddingSavingsMonth(false); setNewSavingsMonth(""); setNewSavingsTarget(""); setNewSavingsNote("");
+  };
+
+  const removeSavingsMonth = (id) => {
+    if (data.savings.length <= 1) return;
+    updateData({ ...data, savings: data.savings.filter(s => s.id !== id) });
+  };
+
+  const updateSavingsNote = (id, note) => {
+    const ns = data.savings.map(s => s.id === id ? { ...s, note } : s);
+    updateData({ ...data, savings: ns });
+    setEditingNote(null); setEditNoteValue("");
+  };
+
+  // --- Wishlist ---
+  const addWishlistItem = () => {
+    if (!wishlistInput.trim()) return;
+    const item = { id: Date.now().toString(), name: wishlistInput, price: parseFloat(wishlistPrice)||0, date: new Date().toISOString(), bought: false };
+    updateData({ ...data, wishlist: [item,...(data.wishlist||[])] });
+    setWishlistInput(""); setWishlistPrice("");
+  };
+  const removeWishlistItem = (id) => { updateData({ ...data, wishlist: (data.wishlist||[]).filter(w=>w.id!==id) }); };
+
+  // --- Budget ---
+  const budgets = data.budgets || DEFAULT_MONTHLY_BUDGETS;
+  const currentBudget = budgets[selectedBudgetMonth] || budgets[0];
+  const totalExpenses = currentBudget.expenses.reduce((s,e)=>s+e.amount, 0);
+  const balance = currentBudget.salary - totalExpenses;
+
+  const updateBudgetExpense = (expId, newAmount) => {
+    const nb = budgets.map((b,i) => i===selectedBudgetMonth ? { ...b, expenses: b.expenses.map(e => e.id===expId ? {...e, amount: parseFloat(newAmount)||0} : e) } : b);
+    updateData({ ...data, budgets: nb });
+    setEditingExpense(null); setEditExpenseValue("");
+  };
+
+  const updateBudgetSalary = (newSal) => {
+    const nb = budgets.map((b,i) => i===selectedBudgetMonth ? { ...b, salary: parseFloat(newSal)||0 } : b);
+    updateData({ ...data, budgets: nb });
+    setEditSalary(false); setSalaryValue("");
+  };
+
+  const addBudgetExpense = () => {
+    if (!newExpName.trim()) return;
+    const newExp = { id: "exp_"+Date.now(), name: newExpName, amount: parseFloat(newExpAmount)||0, category: newExpCategory };
+    const nb = budgets.map((b,i) => i===selectedBudgetMonth ? { ...b, expenses: [...b.expenses, newExp] } : b);
+    updateData({ ...data, budgets: nb });
+    setAddingExpense(false); setNewExpName(""); setNewExpAmount(""); setNewExpCategory("living");
+  };
+
+  const removeBudgetExpense = (expId) => {
+    const nb = budgets.map((b,i) => i===selectedBudgetMonth ? { ...b, expenses: b.expenses.filter(e=>e.id!==expId) } : b);
+    updateData({ ...data, budgets: nb });
+  };
+
+  const toggleExpensePaid = (expId) => {
+    const nb = budgets.map((b,i) => i===selectedBudgetMonth ? { ...b, expenses: b.expenses.map(e => e.id===expId ? {...e, paid: !e.paid} : e) } : b);
+    updateData({ ...data, budgets: nb });
+  };
+
+  const addNewBudgetMonth = () => {
+    if (!newMonthName.trim()) return;
+    const lastMonth = budgets[budgets.length - 1];
+    const templateExpenses = lastMonth ? lastMonth.expenses.map(e => ({ ...e, id: e.id + "_" + Date.now() + Math.random().toString(36).slice(2,6) })) : [];
+    const newMonth = {
+      id: "m_" + Date.now(),
+      month: newMonthName,
+      salary: lastMonth ? lastMonth.salary : 0,
+      expenses: templateExpenses,
+    };
+    const nb = [...budgets, newMonth];
+    updateData({ ...data, budgets: nb });
+    setSelectedBudgetMonth(nb.length - 1);
+    setAddingMonth(false);
+    setNewMonthName("");
+  };
+
+  const removeBudgetMonth = (idx) => {
+    if (budgets.length <= 1) return;
+    const nb = budgets.filter((_, i) => i !== idx);
+    updateData({ ...data, budgets: nb });
+    if (selectedBudgetMonth >= nb.length) setSelectedBudgetMonth(nb.length - 1);
+    else if (selectedBudgetMonth === idx) setSelectedBudgetMonth(Math.max(0, idx - 1));
+  };
+
+  const reorderBudgetMonth = (fromIdx, toIdx) => {
+    if (fromIdx === toIdx) return;
+    const nb = [...budgets];
+    const [moved] = nb.splice(fromIdx, 1);
+    nb.splice(toIdx, 0, moved);
+    updateData({ ...data, budgets: nb });
+    if (selectedBudgetMonth === fromIdx) setSelectedBudgetMonth(toIdx);
+    else if (fromIdx < selectedBudgetMonth && toIdx >= selectedBudgetMonth) setSelectedBudgetMonth(selectedBudgetMonth - 1);
+    else if (fromIdx > selectedBudgetMonth && toIdx <= selectedBudgetMonth) setSelectedBudgetMonth(selectedBudgetMonth + 1);
+  };
+
+  const updateBudgetMonthName = (newName) => {
+    if (!newName.trim()) return;
+    const nb = budgets.map((b, i) => i === selectedBudgetMonth ? { ...b, month: newName } : b);
+    updateData({ ...data, budgets: nb });
+    setEditingMonthName(false);
+    setEditMonthNameValue("");
+  };
+
+  const duplicateMonthToAll = () => {
+    const current = budgets[selectedBudgetMonth];
+    const nb = budgets.map((b, i) => {
+      if (i <= selectedBudgetMonth) return b;
+      return { ...b, salary: current.salary, expenses: current.expenses.map(e => ({ ...e, id: e.id + "_cp" + i })) };
+    });
+    updateData({ ...data, budgets: nb });
+  };
+
+  // --- Rules ---
+  const rules = data.rules || DEFAULT_RULES;
+  const updateRuleText = (ruleId, newText) => {
+    const nr = rules.map(r => r.id===ruleId ? {...r, text: newText} : r);
+    updateData({ ...data, rules: nr });
+    setEditingRule(null); setEditRuleText("");
+  };
+  const toggleRule = (ruleId) => {
+    const nr = rules.map(r => r.id===ruleId ? {...r, active: !r.active} : r);
+    updateData({ ...data, rules: nr });
+  };
+  const removeRule = (ruleId) => {
+    updateData({ ...data, rules: rules.filter(r=>r.id!==ruleId) });
+  };
+  const addRule = () => {
+    if (!newRuleText.trim()) return;
+    const nr = [...rules, { id: "r_"+Date.now(), emoji: newRuleEmoji, text: newRuleText, important: false, active: true }];
+    updateData({ ...data, rules: nr });
+    setAddingRule(false); setNewRuleText(""); setNewRuleEmoji("\u{1F4CC}");
+  };
+
+  // --- Settings: Export/Import/Reset ---
+  const exportData = () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "budget-buddy-backup-" + new Date().toISOString().slice(0,10) + ".json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importData = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json";
+    input.onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const imported = JSON.parse(ev.target.result);
+          if (imported.budgets || imported.savings) {
+            if (!imported.savingsGoalTotal && imported.savingsGoalTotal !== 0) {
+              imported.savingsGoalTotal = imported.savings ? imported.savings.reduce((s,x) => s + x.target, 0) : 0;
+            }
+            updateData({ ...DEFAULT_DATA, ...imported });
+            setShowSettings(false);
+          }
+        } catch(err) {}
+      };
+      reader.readAsText(file);
+    };
+    input.click();
+  };
+
+  const resetAll = () => {
+    if (confirm("Reset ALL data? This cannot be undone.")) {
+      localStorage.removeItem(STORAGE_KEY);
+      setData({ ...DEFAULT_DATA });
+      saveData({ ...DEFAULT_DATA });
+      setShowSettings(false);
+    }
+  };
+
+  // --- Installments / Debt ---
+  const currentMonthIndex = (() => { const m = new Date().getMonth(); const map = {0:0,1:1,2:2,3:3,4:4,5:5,6:6,7:7,8:8,9:9,10:10,11:11}; return map[m]??0; })();
+  const installments = data.installments || [];
+
+  const updateDebtField = (instId, field, value) => {
+    const ni = installments.map(inst => {
+      if (inst.id !== instId) return inst;
+      if (field === "amount") return { ...inst, amount: parseFloat(value) || 0 };
+      if (field === "name") return { ...inst, name: value };
+      if (field === "remaining") return { ...inst, remaining: parseInt(value) || 0 };
+      if (field === "endMonth") return { ...inst, endMonth: value };
+      return inst;
+    });
+    updateData({ ...data, installments: ni });
+    setEditingDebt(null); setEditDebtField(null); setEditDebtValue("");
+  };
+
+  const removeDebt = (instId) => {
+    updateData({ ...data, installments: installments.filter(i => i.id !== instId) });
+  };
+
+  const setDebtUndoWithTimer = (id, prevRemaining) => {
+    if (debtUndo && debtUndo.timer) clearTimeout(debtUndo.timer);
+    const timer = setTimeout(() => setDebtUndo(null), 8000);
+    setDebtUndo({ id, prevRemaining, timer });
+  };
+
+  const undoDebtAction = () => {
+    if (!debtUndo) return;
+    if (debtUndo.timer) clearTimeout(debtUndo.timer);
+    const ni = installments.map(inst =>
+      inst.id === debtUndo.id ? { ...inst, remaining: debtUndo.prevRemaining } : inst
+    );
+    updateData({ ...data, installments: ni });
+    setDebtUndo(null);
+  };
+
+  const markDebtPaid = (instId) => {
+    const prev = installments.find(i => i.id === instId);
+    const ni = installments.map(inst =>
+      inst.id === instId ? { ...inst, remaining: 0 } : inst
+    );
+    updateData({ ...data, installments: ni });
+    if (prev) setDebtUndoWithTimer(instId, prev.remaining);
+    triggerConfetti();
+  };
+
+  const decrementDebtMonth = (instId) => {
+    const prev = installments.find(i => i.id === instId);
+    const ni = installments.map(inst =>
+      inst.id === instId && inst.remaining > 0 ? { ...inst, remaining: inst.remaining - 1 } : inst
+    );
+    updateData({ ...data, installments: ni });
+    if (prev) setDebtUndoWithTimer(instId, prev.remaining);
+    const updated = ni.find(i => i.id === instId);
+    if (updated && updated.remaining === 0) triggerConfetti();
+  };
+
+  const addDebt = () => {
+    if (!newDebtName.trim()) return;
+    const newInst = {
+      id: "d_" + Date.now(),
+      name: newDebtName,
+      amount: parseFloat(newDebtAmount) || 0,
+      endMonth: newDebtEndMonth || "TBD",
+      remaining: parseInt(newDebtRemaining) || 1,
+    };
+    updateData({ ...data, installments: [...installments, newInst] });
+    setAddingDebt(false); setNewDebtName(""); setNewDebtAmount(""); setNewDebtEndMonth(""); setNewDebtRemaining("");
+  };
+
+  // --- Expenses by category for budget ---
+  const expensesByCategory = {};
+  currentBudget.expenses.forEach(e => {
+    if (!expensesByCategory[e.category]) expensesByCategory[e.category] = [];
+    expensesByCategory[e.category].push(e);
+  });
+
+  return (
+    <div style={{ minHeight:"100vh",minHeight:"100dvh",maxWidth:480,margin:"0 auto",background:"linear-gradient(135deg,#1a1a2e 0%,#16213e 50%,#0f3460 100%)",color:"#fff",fontFamily:"'Nunito', sans-serif",display:"flex",flexDirection:"column",position:"relative",overflow:"hidden" }}>
+      <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+      <style>{`
+        @keyframes confettiFall { 0%{transform:translateY(0) rotate(0deg);opacity:1} 100%{transform:translateY(100vh) rotate(720deg);opacity:0} }
+        @keyframes pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.1)} }
+        @keyframes slideUp { from{transform:translateY(20px);opacity:0} to{transform:translateY(0);opacity:1} }
+        input,button,select { font-family:'Nunito',sans-serif; }
+        ::-webkit-scrollbar { width:4px; }
+        ::-webkit-scrollbar-thumb { background:rgba(255,255,255,0.2);border-radius:2px; }
+        select { appearance:none; background:rgba(255,255,255,0.08); color:#fff; border:1px solid rgba(255,255,255,0.2); border-radius:8px; padding:8px 12px; font-size:13px; outline:none; }
+      `}</style>
+
+      <ConfettiEffect show={showConfetti} />
+
+      {/* HEADER */}
+      <div className="app-header" style={{ padding:"16px 20px 10px",textAlign:"center",background:"linear-gradient(180deg,rgba(255,255,255,0.08) 0%,transparent 100%)",position:"relative" }}>
+        {/* Settings gear */}
+        <button onClick={()=>setShowSettings(!showSettings)} style={{ position:"absolute",top:16,right:16,background:"none",border:"none",color:"rgba(255,255,255,0.4)",fontSize:18,cursor:"pointer",padding:4 }}>{"\u2699\uFE0F"}</button>
+
+        {isNewUser ? (
+          <>
+            <div style={{ fontSize:22,fontWeight:900,marginTop:2 }}>{"\u{1F44B}"} Welcome!</div>
+            <div style={{ fontSize:11,opacity:0.6,marginTop:4,lineHeight:1.5 }}>Your budget journey starts here</div>
+            <button onClick={()=>setShowOnboarding(true)} style={{ marginTop:8,padding:"6px 16px",borderRadius:20,border:"1px solid rgba(255,230,109,0.4)",background:"rgba(255,230,109,0.1)",color:"#FFE66D",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>{"\u2728"} Quick Start Guide</button>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize:12,fontWeight:700,color:levelInfo.color,letterSpacing:1,textTransform:"uppercase" }}>{levelInfo.title}</div>
+            <div style={{ fontSize:30,fontWeight:900,marginTop:2 }}>{formatRM(totalSaved)}</div>
+            <div style={{ fontSize:10,opacity:0.5,marginTop:1 }}>
+              of {editingTotalTarget ? null : <span onClick={()=>{setEditingTotalTarget(true);setTotalTargetValue(savingsGoalTotal.toString());}} style={{ cursor:"pointer",borderBottom:"1px dashed rgba(255,255,255,0.3)" }}>{formatRM(savingsGoalTotal)}</span>} target
+              {editingTotalTarget && (
+                <span onClick={e=>e.stopPropagation()} style={{ display:"inline-flex",gap:4,marginLeft:4 }}>
+                  <input value={totalTargetValue} onChange={e=>setTotalTargetValue(e.target.value)} type="number"
+                    style={{ width:80,padding:"2px 6px",borderRadius:6,border:"1px solid rgba(255,255,255,0.3)",backgroundColor:"rgba(255,255,255,0.1)",color:"#fff",fontSize:11,outline:"none",fontFamily:"'Nunito',sans-serif" }}
+                    autoFocus />
+                  <button onClick={()=>updateTotalSavingsGoal(totalTargetValue)} style={{ padding:"2px 8px",borderRadius:6,border:"none",background:"#4ECDC4",color:"#fff",fontSize:10,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>OK</button>
+                  <button onClick={()=>setEditingTotalTarget(false)} style={{ padding:"2px 8px",borderRadius:6,border:"none",background:"rgba(255,255,255,0.15)",color:"#fff",fontSize:10,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>{"\u2715"}</button>
+                </span>
+              )}
+            </div>
+            <div style={{ margin:"8px 20px 0" }}><ProgressBar value={totalSaved} max={savingsGoalTotal} color={levelInfo.color} height={6} showLabel={false} /></div>
+            <div style={{ fontSize:9,opacity:0.4,marginTop:4 }}>Next: {formatRM(levelInfo.next)} &rarr; Lvl {levelInfo.level+1}</div>
+          </>
+        )}
+      </div>
+
+      {/* SETTINGS PANEL */}
+      {showSettings && (
+        <div style={{ padding:"0 14px 10px",animation:"slideUp 0.2s ease" }}>
+          <Card style={{ border:"1px solid rgba(255,230,109,0.3)" }}>
+            <div style={{ fontSize:13,fontWeight:700,marginBottom:10 }}>{"\u2699\uFE0F"} Settings</div>
+            <div style={{ display:"flex",flexDirection:"column",gap:6 }}>
+              <Btn onClick={exportData} color="rgba(255,255,255,0.1)" style={{ border:"1px solid rgba(255,255,255,0.2)",textAlign:"center" }}>{"\u{1F4E5}"} Export Data (Backup)</Btn>
+              <Btn onClick={importData} color="rgba(255,255,255,0.1)" style={{ border:"1px solid rgba(255,255,255,0.2)",textAlign:"center" }}>{"\u{1F4E4}"} Import Data (Restore)</Btn>
+              <Btn onClick={resetAll} color="rgba(255,107,107,0.15)" style={{ border:"1px solid rgba(255,107,107,0.3)",color:"#FF6B6B",textAlign:"center" }}>{"\u{1F5D1}\uFE0F"} Reset All Data</Btn>
+              <div style={{ fontSize:10,opacity:0.4,textAlign:"center",marginTop:4 }}>Budget Buddy v{APP_VERSION} | Data stored locally on this device</div>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* ONBOARDING OVERLAY */}
+      {showOnboarding && (
+        <div style={{ position:"fixed",top:0,left:0,right:0,bottom:0,backgroundColor:"rgba(0,0,0,0.85)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:20,backdropFilter:"blur(8px)",WebkitBackdropFilter:"blur(8px)" }}>
+          <div style={{ maxWidth:380,width:"100%",background:"linear-gradient(135deg,#1e2a4a,#1a1a2e)",borderRadius:24,padding:"28px 22px",border:"1px solid rgba(255,230,109,0.2)",maxHeight:"85vh",overflow:"auto" }}>
+            <div style={{ textAlign:"center",marginBottom:20 }}>
+              <div style={{ fontSize:40,marginBottom:8 }}>{"\u{1F44B}"}</div>
+              <div style={{ fontSize:22,fontWeight:900,color:"#fff" }}>Welcome to Budget Buddy!</div>
+              <div style={{ fontSize:12,opacity:0.6,marginTop:6,lineHeight:1.6 }}>Your ADHD-friendly money companion. Here's how to get started:</div>
+            </div>
+
+            <div style={{ display:"flex",flexDirection:"column",gap:12 }}>
+              {[
+                { step:"1", icon:"\u{1F4B0}", title:"Set your salary", desc:"Go to the Budget tab and tap the salary to enter your monthly income.", color:"#4ECDC4" },
+                { step:"2", icon:"\u{1F4DD}", title:"Add your expenses", desc:"List your fixed bills, living costs, and debt payments. Check them off as you pay!", color:"#FFE66D" },
+                { step:"3", icon:"\u{1F3AF}", title:"Track your savings", desc:"Head to the Savings tab to set goals and watch your progress level up!", color:"#FF6B6B" },
+                { step:"4", icon:"\u{1F6D1}", title:"Use the impulse checker", desc:"Before buying anything, run it through the 'Need It?' quiz to stay on track.", color:"#7C4DFF" },
+              ].map(s => (
+                <div key={s.step} style={{ display:"flex",gap:12,alignItems:"flex-start",padding:"10px 12px",borderRadius:14,background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.08)" }}>
+                  <div style={{ width:36,height:36,borderRadius:10,background:`${s.color}22`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0 }}>{s.icon}</div>
+                  <div>
+                    <div style={{ fontSize:13,fontWeight:700,color:s.color }}>{s.title}</div>
+                    <div style={{ fontSize:11,opacity:0.6,lineHeight:1.5,marginTop:2 }}>{s.desc}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ marginTop:16,padding:"10px 14px",borderRadius:12,background:"rgba(255,230,109,0.08)",border:"1px solid rgba(255,230,109,0.15)" }}>
+              <div style={{ fontSize:11,color:"#FFE66D",lineHeight:1.6 }}>{"\u{1F4A1}"} <strong>Tip:</strong> Your data stays on this device only — nothing is sent anywhere. Use Settings {"\u2699\uFE0F"} to backup/restore.</div>
+            </div>
+
+            <button onClick={()=>{setShowOnboarding(false);setTab("budget");}} style={{ width:"100%",marginTop:16,padding:"14px",borderRadius:14,border:"none",background:"linear-gradient(135deg,#4ECDC4,#44b3ab)",color:"#fff",fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"'Nunito',sans-serif",letterSpacing:0.5 }}>
+              {"\u{1F680}"} Let's Go!
+            </button>
+            <div style={{ textAlign:"center",marginTop:8 }}>
+              <button onClick={()=>setShowOnboarding(false)} style={{ background:"none",border:"none",color:"rgba(255,255,255,0.3)",fontSize:11,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>Skip for now</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONTENT */}
+      <div style={{ flex:1,overflow:"auto",padding:"0 14px 90px",WebkitOverflowScrolling:"touch" }}>
+
+        {/* ===================== IMPULSE TAB ===================== */}
+        {tab === "impulse" && (
+          <div style={{ animation:"slideUp 0.3s ease" }}>
+            <h2 style={{ fontSize:17,fontWeight:800,margin:"16px 0 10px",color:"#FF6B6B" }}>{"\u{1F6D1}"} Do I Really Need This?</h2>
+
+            {impulseStep === -1 && !impulseComplete && (
+              <Card>
+                <p style={{ fontSize:12,opacity:0.7,margin:"0 0 12px",lineHeight:1.5 }}>About to buy something? Let's check if you really need it first.</p>
+                <InputField value={impulseItem} onChange={e=>setImpulseItem(e.target.value)} placeholder="What do you want to buy?" style={{ marginBottom:8 }} />
+                <InputField value={impulsePrice} onChange={e=>setImpulsePrice(e.target.value)} placeholder="How much? (RM)" type="number" style={{ marginBottom:12 }} />
+                <Btn onClick={startImpulseCheck} disabled={!impulseItem.trim()} color="linear-gradient(135deg,#FF6B6B,#ee5a24)" style={{ width:"100%" }}>Check Now &rarr;</Btn>
+              </Card>
+            )}
+
+            {impulseStep >= 0 && !impulseComplete && (
+              <Card style={{ animation:"slideUp 0.3s ease" }}>
+                <div style={{ fontSize:10,opacity:0.5,marginBottom:6 }}>Q{impulseStep+1}/{IMPULSE_QUESTIONS.length} — "{impulseItem}" {impulsePrice && `(RM${impulsePrice})`}</div>
+                <ProgressBar value={impulseStep+1} max={IMPULSE_QUESTIONS.length} color="#FF6B6B" height={4} showLabel={false} />
+                <p style={{ fontSize:15,fontWeight:700,margin:"16px 0",lineHeight:1.4 }}>{IMPULSE_QUESTIONS[impulseStep].q}</p>
+                <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
+                  {IMPULSE_QUESTIONS[impulseStep].options.map((opt,i) => (
+                    <button key={i} onClick={()=>answerImpulse(impulseStep,i)} style={{ padding:"12px 14px",borderRadius:10,border:i===0?"2px solid #4ECDC4":"2px solid #FF6B6B",backgroundColor:i===0?"rgba(78,205,196,0.1)":"rgba(255,107,107,0.1)",color:"#fff",fontSize:13,fontWeight:600,cursor:"pointer",textAlign:"left",fontFamily:"'Nunito',sans-serif" }}>{opt}</button>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            {impulseComplete && (
+              <Card style={{ border:`2px solid ${impulseScore<=1?"#4ECDC4":"#FF6B6B"}`,textAlign:"center",animation:"slideUp 0.3s ease" }}>
+                <div style={{ fontSize:44,marginBottom:10 }}>{impulseScore<=1?"\u2705":impulseScore<=3?"\u26A0\uFE0F":"\u{1F6AB}"}</div>
+                <h3 style={{ fontSize:16,fontWeight:800,margin:"0 0 6px",color:impulseScore<=1?"#4ECDC4":impulseScore<=3?"#FFE66D":"#FF6B6B" }}>
+                  {impulseScore<=1?"Go ahead \u2014 this seems like a real need!":impulseScore<=3?"Think twice... Add it to Maybe Later?":"STOP! This is impulse buying!"}
+                </h3>
+                <p style={{ fontSize:12,opacity:0.7,margin:"0 0 6px",lineHeight:1.5 }}>
+                  {impulseScore<=1?`"${impulseItem}" passes. If it's in your budget, go for it.`:impulseScore<=3?`"${impulseItem}" ${impulsePrice?`(RM${impulsePrice})`:""} is a want, not a need.`:`"${impulseItem}" ${impulsePrice?`(RM${impulsePrice})`:""} is your brain chasing dopamine.`}
+                </p>
+                {impulseScore>=2 && <p style={{ fontSize:12,fontWeight:700,color:"#FFE66D",margin:"8px 0" }}>{"\u{1F4B0}"} You just saved yourself {impulsePrice?`RM${impulsePrice}`:"money"}!</p>}
+                <div style={{ display:"flex",gap:8,marginTop:12 }}>
+                  {impulseScore>=2 && <Btn onClick={addToWishlistFromImpulse} color="rgba(255,255,255,0.1)" style={{ flex:1,border:"1px solid rgba(255,255,255,0.2)" }}>Maybe Later</Btn>}
+                  <Btn onClick={resetImpulse} style={{ flex:1 }}>Check Another</Btn>
+                </div>
+              </Card>
+            )}
+
+            {(data.impulseLog||[]).length > 0 && (
+              <div style={{ marginTop:16 }}>
+                <h3 style={{ fontSize:13,fontWeight:700,opacity:0.6,marginBottom:8 }}>Recent Checks</h3>
+                {(data.impulseLog||[]).slice(0,5).map((entry,i) => (
+                  <div key={i} style={{ display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",marginBottom:4,borderRadius:8,backgroundColor:"rgba(255,255,255,0.05)",borderLeft:`3px solid ${entry.passed?"#4ECDC4":"#FF6B6B"}` }}>
+                    <div><div style={{ fontSize:12,fontWeight:600 }}>{entry.item}</div><div style={{ fontSize:9,opacity:0.5 }}>{new Date(entry.date).toLocaleDateString("en-MY",{day:"numeric",month:"short"})}</div></div>
+                    <div style={{ display:"flex",alignItems:"center",gap:8 }}>
+                      <div style={{ textAlign:"right" }}>{entry.price>0&&<div style={{ fontSize:11,fontWeight:700 }}>{formatRM(entry.price)}</div>}<div style={{ fontSize:10,color:entry.passed?"#4ECDC4":"#FF6B6B" }}>{entry.passed?"\u2705 Bought":"\u{1F6AB} Saved!"}</div></div>
+                      <button onClick={()=>updateData({...data, impulseLog: (data.impulseLog||[]).filter((_,j)=>j!==i)})} style={{ width:18,height:18,borderRadius:"50%",border:"none",backgroundColor:"rgba(255,107,107,0.15)",color:"#FF6B6B",fontSize:9,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,padding:0 }}>{"\u2715"}</button>
+                    </div>
+                  </div>
+                ))}
+                {(data.impulseLog||[]).filter(e=>!e.passed).length > 0 && (
+                  <div style={{ textAlign:"center",padding:10,borderRadius:8,background:"rgba(78,205,196,0.1)",marginTop:8,fontSize:12,fontWeight:700,color:"#4ECDC4" }}>
+                    {"\u{1F4B0}"} Total saved: {formatRM((data.impulseLog||[]).filter(e=>!e.passed).reduce((s,e)=>s+(e.price||0),0))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ===================== BUDGET TAB ===================== */}
+        {tab === "budget" && (
+          <div style={{ animation:"slideUp 0.3s ease" }}>
+            <h2 style={{ fontSize:17,fontWeight:800,margin:"16px 0 10px",color:"#42A5F5" }}>{"\u{1F4CA}"} Monthly Budget</h2>
+
+            {/* Month selector */}
+            <div style={{ display:"flex",gap:4,overflowX:"auto",paddingBottom:8,marginBottom:4,alignItems:"center" }}>
+              {budgets.map((b,i) => (
+                <button key={b.id}
+                  draggable={budgets.length > 1}
+                  onDragStart={(e)=>{setDragMonthIdx(i);e.dataTransfer.effectAllowed="move";}}
+                  onDragOver={(e)=>{e.preventDefault();e.dataTransfer.dropEffect="move";}}
+                  onDrop={(e)=>{e.preventDefault();if(dragMonthIdx!==null)reorderBudgetMonth(dragMonthIdx,i);setDragMonthIdx(null);}}
+                  onDragEnd={()=>setDragMonthIdx(null)}
+                  onClick={()=>setSelectedBudgetMonth(i)} style={{
+                  padding:"6px 12px",borderRadius:20,border:dragMonthIdx!==null&&dragMonthIdx!==i?"2px dashed rgba(66,165,245,0.4)":"none",whiteSpace:"nowrap",
+                  backgroundColor:i===selectedBudgetMonth?"#42A5F5":dragMonthIdx===i?"rgba(66,165,245,0.3)":"rgba(255,255,255,0.08)",
+                  color:i===selectedBudgetMonth?"#1a1a2e":"rgba(255,255,255,0.6)",
+                  fontSize:11,fontWeight:i===selectedBudgetMonth?700:400,cursor:budgets.length>1?"grab":"pointer",fontFamily:"'Nunito',sans-serif",
+                  opacity:dragMonthIdx===i?0.5:1,transition:"opacity 0.15s"
+                }}>{b.month}</button>
+              ))}
+              <button onClick={()=>setAddingMonth(true)} style={{
+                padding:"6px 12px",borderRadius:20,border:"1px dashed rgba(255,255,255,0.3)",whiteSpace:"nowrap",
+                backgroundColor:"transparent",color:"rgba(255,255,255,0.5)",
+                fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif",flexShrink:0
+              }}>+ Add</button>
+            </div>
+            {/* Move month buttons (for touch devices) */}
+            {budgets.length > 1 && (
+              <div style={{ display:"flex",gap:4,marginBottom:6,alignItems:"center" }}>
+                <button onClick={()=>{if(selectedBudgetMonth>0)reorderBudgetMonth(selectedBudgetMonth,selectedBudgetMonth-1)}} disabled={selectedBudgetMonth===0} style={{ fontSize:10,padding:"3px 8px",borderRadius:6,border:"1px solid rgba(66,165,245,0.3)",backgroundColor:selectedBudgetMonth===0?"transparent":"rgba(66,165,245,0.1)",color:selectedBudgetMonth===0?"rgba(255,255,255,0.2)":"#42A5F5",cursor:selectedBudgetMonth===0?"not-allowed":"pointer",fontFamily:"'Nunito',sans-serif",fontWeight:600 }}>{"\u2B05"} Move Left</button>
+                <button onClick={()=>{if(selectedBudgetMonth<budgets.length-1)reorderBudgetMonth(selectedBudgetMonth,selectedBudgetMonth+1)}} disabled={selectedBudgetMonth===budgets.length-1} style={{ fontSize:10,padding:"3px 8px",borderRadius:6,border:"1px solid rgba(66,165,245,0.3)",backgroundColor:selectedBudgetMonth===budgets.length-1?"transparent":"rgba(66,165,245,0.1)",color:selectedBudgetMonth===budgets.length-1?"rgba(255,255,255,0.2)":"#42A5F5",cursor:selectedBudgetMonth===budgets.length-1?"not-allowed":"pointer",fontFamily:"'Nunito',sans-serif",fontWeight:600 }}>Move Right {"\u27A1"}</button>
+              </div>
+            )}
+
+            {/* Add month form */}
+            {addingMonth && (
+              <Card style={{ marginBottom:8 }}>
+                <div style={{ fontSize:12,fontWeight:700,marginBottom:6 }}>Add New Month</div>
+                <p style={{ fontSize:10,opacity:0.5,marginBottom:8,lineHeight:1.4 }}>Expenses from the last month will be copied as a template.</p>
+                <InputField value={newMonthName} onChange={e=>setNewMonthName(e.target.value)} placeholder="Month name (e.g. Mar 26)" style={{ marginBottom:6 }} />
+                <div style={{ display:"flex",gap:6 }}>
+                  <Btn onClick={addNewBudgetMonth} disabled={!newMonthName.trim()} style={{ flex:1 }}>Add Month</Btn>
+                  <Btn onClick={()=>{setAddingMonth(false);setNewMonthName("")}} color="rgba(255,255,255,0.1)" style={{ flex:1 }}>Cancel</Btn>
+                </div>
+              </Card>
+            )}
+
+            {/* Month actions bar */}
+            <div style={{ display:"flex",gap:6,marginBottom:10,alignItems:"center" }}>
+              {editingMonthName ? (
+                <div style={{ display:"flex",gap:4,flex:1 }}>
+                  <InputField value={editMonthNameValue} onChange={e=>setEditMonthNameValue(e.target.value)} placeholder="Month name" style={{ flex:1,padding:"5px 10px",fontSize:11 }} />
+                  <Btn onClick={()=>updateBudgetMonthName(editMonthNameValue)} style={{ padding:"5px 10px",fontSize:10 }}>Save</Btn>
+                  <Btn onClick={()=>setEditingMonthName(false)} color="rgba(255,255,255,0.1)" style={{ padding:"5px 10px",fontSize:10 }}>Cancel</Btn>
+                </div>
+              ) : (
+                <>
+                  <button onClick={()=>{setEditingMonthName(true);setEditMonthNameValue(currentBudget.month)}} style={{ fontSize:10,color:"rgba(255,255,255,0.4)",background:"none",border:"1px solid rgba(255,255,255,0.15)",borderRadius:6,padding:"4px 8px",cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>{"\u270F\uFE0F"} Rename</button>
+                  {budgets.length > 1 && (
+                    <button onClick={()=>removeBudgetMonth(selectedBudgetMonth)} style={{ fontSize:10,color:"#FF6B6B",background:"none",border:"1px solid rgba(255,107,107,0.3)",borderRadius:6,padding:"4px 8px",cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>{"\u{1F5D1}\uFE0F"} Delete Month</button>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Salary */}
+            <Card style={{ background:"linear-gradient(135deg,rgba(66,165,245,0.15),rgba(66,165,245,0.05))",border:"1px solid rgba(66,165,245,0.3)" }}>
+              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center" }}>
+                <div><div style={{ fontSize:10,opacity:0.5,textTransform:"uppercase",letterSpacing:1 }}>Salary</div>
+                  {editSalary ? (
+                    <div style={{ display:"flex",gap:6,marginTop:4 }}>
+                      <InputField value={salaryValue} onChange={e=>setSalaryValue(e.target.value)} type="number" placeholder="Salary" style={{ width:120,padding:"6px 10px",fontSize:13 }} />
+                      <Btn onClick={()=>updateBudgetSalary(salaryValue)} style={{ padding:"6px 14px",fontSize:11 }}>Save</Btn>
+                    </div>
+                  ) : (
+                    <div onClick={()=>{setEditSalary(true);setSalaryValue(currentBudget.salary.toString())}} style={{ fontSize:24,fontWeight:900,color:"#42A5F5",cursor:"pointer" }}>{currentBudget.salary > 0 ? formatRM(currentBudget.salary) : "Tap to set salary"}</div>
+                  )}
+                </div>
+                <div style={{ textAlign:"right" }}>
+                  <div style={{ fontSize:10,opacity:0.5 }}>Balance</div>
+                  <div style={{ fontSize:22,fontWeight:900,color:balance>=0?"#4ECDC4":"#FF6B6B" }}>{formatRM(balance)}</div>
+                </div>
+              </div>
+              <div style={{ marginTop:8 }}><ProgressBar value={totalExpenses} max={currentBudget.salary} color={balance>=0?"#4ECDC4":"#FF6B6B"} height={6} showLabel={false} /></div>
+              <div style={{ display:"flex",justifyContent:"space-between",fontSize:10,marginTop:4,opacity:0.5 }}>
+                <span>Expenses: {formatRM(totalExpenses)}</span>
+                <span>{currentBudget.salary > 0 ? Math.round((totalExpenses/currentBudget.salary)*100) : 0}% spent</span>
+              </div>
+            </Card>
+
+            {/* Expenses by category */}
+            {Object.keys(expensesByCategory).length === 0 && (
+              <div style={{ textAlign:"center",padding:30,opacity:0.4 }}>
+                <div style={{ fontSize:28,marginBottom:6 }}>{"\u{1F4DD}"}</div>
+                <div style={{ fontSize:12 }}>No expenses yet. Add your first expense below!</div>
+              </div>
+            )}
+            {Object.entries(expensesByCategory).map(([cat, exps]) => (
+              <div key={cat} style={{ marginBottom:10 }}>
+                <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6 }}>
+                  <div style={{ fontSize:11,fontWeight:700,color:CATEGORY_COLORS[cat],textTransform:"uppercase",letterSpacing:0.5 }}>
+                    {cat==="fixed"?"\u{1F3E0}":cat==="debt"?"\u{1F4B3}":"\u{1F37D}\uFE0F"} {CATEGORY_LABELS[cat]}
+                  </div>
+                  <div style={{ fontSize:11,fontWeight:700,color:CATEGORY_COLORS[cat] }}>{formatRM(exps.reduce((s,e)=>s+e.amount,0))}</div>
+                </div>
+                {exps.map(exp => (
+                  <div key={exp.id} style={{ display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",marginBottom:3,borderRadius:8,backgroundColor:exp.paid?"rgba(78,205,196,0.08)":"rgba(255,255,255,0.04)",borderLeft:`3px solid ${exp.paid?"#4ECDC4":CATEGORY_COLORS[cat]}`,opacity:exp.paid?0.65:1,transition:"all 0.2s" }}>
+                    <div style={{ display:"flex",alignItems:"center",gap:8 }}>
+                      <button onClick={()=>toggleExpensePaid(exp.id)} style={{ width:22,height:22,borderRadius:6,border:exp.paid?"2px solid #4ECDC4":"2px solid rgba(255,255,255,0.25)",backgroundColor:exp.paid?"rgba(78,205,196,0.2)":"transparent",color:"#4ECDC4",fontSize:11,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,transition:"all 0.2s",padding:0 }}>{exp.paid?"\u2713":""}</button>
+                      <div style={{ fontSize:12,fontWeight:500,textDecoration:exp.paid?"line-through":"none",color:exp.paid?"rgba(255,255,255,0.5)":"#fff" }}>{exp.name}</div>
+                    </div>
+                    <div style={{ display:"flex",alignItems:"center",gap:6 }}>
+                      {editingExpense === exp.id ? (
+                        <>
+                          <InputField value={editExpenseValue} onChange={e=>setEditExpenseValue(e.target.value)} type="number" style={{ width:80,padding:"4px 8px",fontSize:12 }} />
+                          <Btn onClick={()=>updateBudgetExpense(exp.id, editExpenseValue)} style={{ padding:"4px 10px",fontSize:10 }}>OK</Btn>
+                        </>
+                      ) : (
+                        <>
+                          <div onClick={()=>{setEditingExpense(exp.id);setEditExpenseValue(exp.amount.toString())}} style={{ fontSize:13,fontWeight:700,cursor:"pointer",color:exp.paid?"rgba(78,205,196,0.6)":"rgba(255,255,255,0.8)",textDecoration:exp.paid?"line-through":"none" }}>{formatRM2(exp.amount)}</div>
+                          <button onClick={()=>removeBudgetExpense(exp.id)} style={{ width:20,height:20,borderRadius:"50%",border:"none",backgroundColor:"rgba(255,107,107,0.15)",color:"#FF6B6B",fontSize:10,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center" }}>{"\u2715"}</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+
+            {/* Add expense */}
+            {addingExpense ? (
+              <Card>
+                <div style={{ fontSize:12,fontWeight:700,marginBottom:8 }}>Add Expense</div>
+                <InputField value={newExpName} onChange={e=>setNewExpName(e.target.value)} placeholder="Name" style={{ marginBottom:6 }} />
+                <InputField value={newExpAmount} onChange={e=>setNewExpAmount(e.target.value)} placeholder="Amount (RM)" type="number" style={{ marginBottom:6 }} />
+                <select value={newExpCategory} onChange={e=>setNewExpCategory(e.target.value)} style={{ width:"100%",marginBottom:8 }}>
+                  <option value="fixed">Fixed Bills</option>
+                  <option value="living">Living</option>
+                  <option value="debt">Debt/Installments</option>
+                </select>
+                <div style={{ display:"flex",gap:6 }}>
+                  <Btn onClick={addBudgetExpense} disabled={!newExpName.trim()} style={{ flex:1 }}>Add</Btn>
+                  <Btn onClick={()=>setAddingExpense(false)} color="rgba(255,255,255,0.1)" style={{ flex:1 }}>Cancel</Btn>
+                </div>
+              </Card>
+            ) : (
+              <button onClick={()=>setAddingExpense(true)} style={{ width:"100%",padding:10,borderRadius:10,border:"1px dashed rgba(255,255,255,0.2)",backgroundColor:"transparent",color:"rgba(255,255,255,0.4)",fontSize:12,cursor:"pointer",fontFamily:"'Nunito',sans-serif",marginBottom:10 }}>+ Add Expense</button>
+            )}
+
+            {/* Budget summary card */}
+            {(() => {
+              const paidCount = currentBudget.expenses.filter(e => e.paid).length;
+              const totalCount = currentBudget.expenses.length;
+              const paidAmount = currentBudget.expenses.filter(e => e.paid).reduce((s,e) => s + e.amount, 0);
+              return (
+                <Card style={{ background:balance>=0?"linear-gradient(135deg,rgba(78,205,196,0.12),rgba(78,205,196,0.04))":"linear-gradient(135deg,rgba(255,107,107,0.12),rgba(255,107,107,0.04))",border:`1px solid ${balance>=0?"rgba(78,205,196,0.3)":"rgba(255,107,107,0.3)"}`,textAlign:"center" }}>
+                  <div style={{ fontSize:11,opacity:0.6 }}>Available to Save</div>
+                  <div style={{ fontSize:32,fontWeight:900,color:balance>=0?"#4ECDC4":"#FF6B6B" }}>{formatRM(balance)}</div>
+                  {totalCount > 0 && (
+                    <div style={{ fontSize:10,opacity:0.5,marginTop:4 }}>
+                      {"\u2705"} {paidCount}/{totalCount} paid ({formatRM(paidAmount)})
+                      {paidCount === totalCount && totalCount > 0 && <span style={{ color:"#4ECDC4",fontWeight:700 }}> &mdash; All done! {"\u{1F389}"}</span>}
+                    </div>
+                  )}
+                  <div style={{ fontSize:11,marginTop:4,color:"#FFE66D",opacity:0.8 }}>
+                    {currentBudget.salary === 0 ? "\u{1F449} Tap the salary above to get started!" : paidCount === totalCount && totalCount > 0 ? "\u{1F389} All expenses paid! Nice work!" : balance >= 2000 ? "\u{1F389} Great month! Transfer savings NOW!" : balance >= 500 ? "\u{1F4AA} Some room to save. Every bit counts!" : balance > 0 ? "\u{1F62C} Tight month. Even RM50 in savings helps." : "\u{1F6A8} Over budget! Review your expenses above."}
+                  </div>
+                </Card>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* ===================== SAVINGS TAB ===================== */}
+        {tab === "savings" && (
+          <div style={{ animation:"slideUp 0.3s ease" }}>
+            <h2 style={{ fontSize:17,fontWeight:800,margin:"16px 0 4px",color:"#4ECDC4" }}>{"\u{1F4B0}"} Savings Tracker</h2>
+            <p style={{ fontSize:11,opacity:0.5,margin:"0 0 12px" }}>Tap amount to edit actual savings. Tap target to change it.</p>
+
+            {data.savings.length === 0 && (
+              <Card style={{ textAlign:"center",padding:30 }}>
+                <div style={{ fontSize:28,marginBottom:8 }}>{"\u{1F331}"}</div>
+                <div style={{ fontSize:13,fontWeight:600,marginBottom:4 }}>No savings months yet!</div>
+                <div style={{ fontSize:11,opacity:0.5,marginBottom:12,lineHeight:1.5 }}>Add your first savings month below to start tracking your progress.</div>
+              </Card>
+            )}
+
+            {data.savings.map((s,i) => {
+              const cum = data.savings.slice(0,i+1).reduce((sum,x)=>sum+(x.actual||0),0);
+              return (
+                <div key={s.id} style={{
+                  background:s.actual>0?"rgba(78,205,196,0.1)":"rgba(255,255,255,0.05)",borderRadius:12,padding:"12px 14px",marginBottom:6,
+                  border:s.actual>0?"1px solid rgba(78,205,196,0.3)":"1px solid rgba(255,255,255,0.08)",transition:"all 0.2s"
+                }}>
+                  <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start" }}>
+                    <div style={{ flex:1 }}>
+                      <div style={{ fontSize:13,fontWeight:700 }}>
+                        {s.actual>0?"\u2705":"\u2B1C"} {s.month}
+                        {data.savings.length > 1 && (
+                          <button onClick={(e)=>{e.stopPropagation();removeSavingsMonth(s.id)}} style={{ marginLeft:6,fontSize:8,color:"rgba(255,255,255,0.25)",background:"none",border:"none",cursor:"pointer",verticalAlign:"middle" }}>{"\u2715"}</button>
+                        )}
+                      </div>
+                      {/* Editable note */}
+                      {editingNote === s.id ? (
+                        <div style={{ display:"flex",gap:4,marginTop:3 }} onClick={e=>e.stopPropagation()}>
+                          <input value={editNoteValue} onChange={e=>setEditNoteValue(e.target.value)} style={{ flex:1,padding:"3px 6px",borderRadius:6,border:"1px solid rgba(255,255,255,0.2)",backgroundColor:"rgba(255,255,255,0.08)",color:"#fff",fontSize:10,outline:"none",fontFamily:"'Nunito',sans-serif" }} autoFocus />
+                          <button onClick={()=>updateSavingsNote(s.id,editNoteValue)} style={{ padding:"3px 8px",borderRadius:6,border:"none",background:"#4ECDC4",color:"#fff",fontSize:9,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>OK</button>
+                        </div>
+                      ) : (
+                        <div onClick={(e)=>{e.stopPropagation();setEditingNote(s.id);setEditNoteValue(s.note||"")}} style={{ fontSize:10,opacity:0.5,marginTop:1,cursor:"pointer" }}>{s.note || "Tap to add note..."}</div>
+                      )}
+                    </div>
+                    <div style={{ textAlign:"right" }}>
+                      {/* Editable target */}
+                      {editingTarget === s.id ? (
+                        <div style={{ display:"flex",gap:3,alignItems:"center" }} onClick={e=>e.stopPropagation()}>
+                          <span style={{ fontSize:9,opacity:0.5 }}>Target:</span>
+                          <input value={editTargetValue} onChange={e=>setEditTargetValue(e.target.value)} type="number"
+                            style={{ width:70,padding:"3px 6px",borderRadius:6,border:"1px solid rgba(255,255,255,0.3)",backgroundColor:"rgba(255,255,255,0.1)",color:"#fff",fontSize:11,outline:"none",fontFamily:"'Nunito',sans-serif",textAlign:"right" }}
+                            autoFocus />
+                          <button onClick={()=>updateSavingsTarget(s.id,editTargetValue)} style={{ padding:"3px 8px",borderRadius:6,border:"none",background:"#4ECDC4",color:"#fff",fontSize:9,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>OK</button>
+                        </div>
+                      ) : (
+                        <div onClick={(e)=>{e.stopPropagation();setEditingTarget(s.id);setEditTargetValue(s.target.toString())}} style={{ fontSize:10,opacity:0.5,cursor:"pointer",borderBottom:"1px dashed rgba(255,255,255,0.2)" }}>Target: {formatRM(s.target)}</div>
+                      )}
+                      {/* Editable actual */}
+                      {editingSavings === s.id ? (
+                        <div style={{ marginTop:4,display:"flex",gap:4,alignItems:"center" }} onClick={e=>e.stopPropagation()}>
+                          <input value={editValue} onChange={e=>setEditValue(e.target.value)} type="number" placeholder="Actual"
+                            style={{ width:80,padding:"4px 8px",borderRadius:6,border:"1px solid rgba(255,255,255,0.3)",backgroundColor:"rgba(255,255,255,0.1)",color:"#fff",fontSize:12,outline:"none",fontFamily:"'Nunito',sans-serif",textAlign:"right" }}
+                            autoFocus />
+                          <button onClick={()=>updateSavingsActual(s.id,editValue)} style={{ padding:"4px 10px",borderRadius:6,border:"none",background:"#4ECDC4",color:"#fff",fontSize:10,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>Save</button>
+                        </div>
+                      ) : (
+                        <div onClick={(e)=>{e.stopPropagation();setEditingSavings(s.id);setEditValue(s.actual>0?s.actual.toString():"")}} style={{ fontSize:14,fontWeight:800,color:s.actual>0?"#4ECDC4":"rgba(255,255,255,0.3)",cursor:"pointer",marginTop:2 }}>{s.actual>0?formatRM(s.actual):"Tap to add"}</div>
+                      )}
+                      {s.actual>0&&<div style={{ fontSize:9,color:"#FFE66D",fontWeight:700 }}>Total: {formatRM(cum)}</div>}
+                    </div>
+                  </div>
+                  {/* Mini progress for this month */}
+                  {s.target > 0 && (
+                    <div style={{ marginTop:6 }}>
+                      <ProgressBar value={s.actual||0} max={s.target} color={s.actual>=s.target?"#4ECDC4":"#42A5F5"} height={4} showLabel={false} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Add savings month */}
+            {addingSavingsMonth ? (
+              <Card>
+                <div style={{ fontSize:12,fontWeight:700,marginBottom:6 }}>Add Savings Month</div>
+                <InputField value={newSavingsMonth} onChange={e=>setNewSavingsMonth(e.target.value)} placeholder="Month (e.g. Mar)" style={{ marginBottom:6 }} />
+                <InputField value={newSavingsTarget} onChange={e=>setNewSavingsTarget(e.target.value)} placeholder="Target amount (RM)" type="number" style={{ marginBottom:6 }} />
+                <InputField value={newSavingsNote} onChange={e=>setNewSavingsNote(e.target.value)} placeholder="Note (optional)" style={{ marginBottom:8 }} />
+                <div style={{ display:"flex",gap:6 }}>
+                  <Btn onClick={addSavingsMonth} disabled={!newSavingsMonth.trim()} style={{ flex:1 }}>Add</Btn>
+                  <Btn onClick={()=>{setAddingSavingsMonth(false);setNewSavingsMonth("");setNewSavingsTarget("");setNewSavingsNote("")}} color="rgba(255,255,255,0.1)" style={{ flex:1 }}>Cancel</Btn>
+                </div>
+              </Card>
+            ) : (
+              <button onClick={()=>setAddingSavingsMonth(true)} style={{ width:"100%",padding:10,borderRadius:10,border:"1px dashed rgba(255,255,255,0.2)",backgroundColor:"transparent",color:"rgba(255,255,255,0.4)",fontSize:12,cursor:"pointer",fontFamily:"'Nunito',sans-serif",marginBottom:10 }}>+ Add Savings Month</button>
+            )}
+
+            <Card style={{ background:"linear-gradient(135deg,rgba(78,205,196,0.15),rgba(78,205,196,0.05))",border:"1px solid rgba(78,205,196,0.2)",textAlign:"center",marginTop:4 }}>
+              <div style={{ fontSize:11,opacity:0.6,marginBottom:2 }}>Total Saved</div>
+              <div style={{ fontSize:34,fontWeight:900,color:"#4ECDC4" }}>{formatRM(totalSaved)}</div>
+              <div style={{ fontSize:11,opacity:0.5,marginTop:2 }}>Monthly targets sum: {formatRM(totalTarget)} | Overall goal: {formatRM(savingsGoalTotal)}</div>
+              <div style={{ fontSize:11,marginTop:6,color:"#FFE66D" }}>
+                {data.savings.length === 0 ? "Add your first savings month to get started! \u{1F449}" : totalSaved>=savingsGoalTotal && savingsGoalTotal > 0?"\u{1F389} You hit your savings goal!":totalSaved>0?"You've started! That's the hardest part!":"Your journey starts with the first transfer \u{1F4AA}"}
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* ===================== DEBT TAB ===================== */}
+        {tab === "debt" && (
+          <div style={{ animation:"slideUp 0.3s ease" }}>
+            <h2 style={{ fontSize:17,fontWeight:800,margin:"16px 0 4px",color:"#FFE66D" }}>{"\u{1F4C9}"} Installment Countdown</h2>
+            <p style={{ fontSize:11,opacity:0.5,margin:"0 0 12px" }}>Tap to edit. Track your debts. Add new ones.</p>
+
+            {/* Undo banner */}
+            {debtUndo && (() => {
+              const undoInst = installments.find(i => i.id === debtUndo.id);
+              return (
+                <div onClick={(e)=>e.stopPropagation()} style={{ display:"flex",alignItems:"center",justifyContent:"space-between",padding:"8px 14px",marginBottom:10,borderRadius:10,background:"rgba(255,230,109,0.12)",border:"1px solid rgba(255,230,109,0.3)",animation:"slideUp 0.2s ease",position:"relative",zIndex:10 }}>
+                  <div style={{ fontSize:11,color:"#FFE66D" }}>{"\u26A0\uFE0F"} {undoInst ? undoInst.name : "Debt"} updated</div>
+                  <button onClick={(e)=>{e.stopPropagation();undoDebtAction();}} style={{ fontSize:11,padding:"6px 16px",borderRadius:6,border:"1px solid rgba(255,230,109,0.5)",backgroundColor:"rgba(255,230,109,0.15)",color:"#FFE66D",fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>{"\u21A9\uFE0F"} Undo</button>
+                </div>
+              );
+            })()}
+
+            {installments.length === 0 && (
+              <Card style={{ textAlign:"center",padding:30 }}>
+                <div style={{ fontSize:28,marginBottom:8 }}>{"\u2728"}</div>
+                <div style={{ fontSize:13,fontWeight:600,marginBottom:4 }}>No debts tracked yet!</div>
+                <div style={{ fontSize:11,opacity:0.5,marginBottom:12,lineHeight:1.5 }}>That's either great news, or you can add your installments below to start tracking them.</div>
+              </Card>
+            )}
+
+            {installments.map(inst => {
+              const isVar = inst.amounts;
+              const curAmt = isVar?(inst.amounts[currentMonthIndex]||0):inst.amount;
+              const isDone = isVar?false:(inst.remaining||0)<=0;
+              const isEditing = editingDebt === inst.id;
+              return (
+                <div key={inst.id} style={{ background:isDone?"rgba(78,205,196,0.1)":"rgba(255,255,255,0.05)",borderRadius:12,padding:"12px 14px",marginBottom:6,border:isDone?"1px solid rgba(78,205,196,0.3)":"1px solid rgba(255,255,255,0.08)" }}>
+                  <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start" }}>
+                    <div style={{ flex:1 }}>
+                      {/* Editable name */}
+                      {isEditing && editDebtField === "name" ? (
+                        <div style={{ display:"flex",gap:4,alignItems:"center",marginBottom:4 }}>
+                          <input value={editDebtValue} onChange={e=>setEditDebtValue(e.target.value)} autoFocus
+                            style={{ flex:1,padding:"4px 8px",borderRadius:6,border:"1px solid rgba(255,255,255,0.3)",backgroundColor:"rgba(255,255,255,0.1)",color:"#fff",fontSize:13,fontWeight:600,outline:"none",fontFamily:"'Nunito',sans-serif" }} />
+                          <button onClick={()=>updateDebtField(inst.id,"name",editDebtValue)} style={{ padding:"4px 10px",borderRadius:6,border:"none",background:"#4ECDC4",color:"#fff",fontSize:10,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>OK</button>
+                        </div>
+                      ) : (
+                        <div onClick={()=>{if(!isVar){setEditingDebt(inst.id);setEditDebtField("name");setEditDebtValue(inst.name)}}} style={{ fontSize:13,fontWeight:600,cursor:isVar?"default":"pointer" }}>{isDone?"\u2705 ":""}{inst.name}</div>
+                      )}
+                      {/* Editable end month / remaining */}
+                      {isDone ? (
+                        <div style={{ fontSize:10,opacity:0.5,marginTop:1 }}>COMPLETED! {"\u{1F389}"}</div>
+                      ) : isVar ? (
+                        <div style={{ fontSize:10,opacity:0.5,marginTop:1 }}>Decreasing monthly</div>
+                      ) : (
+                        <div style={{ display:"flex",gap:6,marginTop:2,alignItems:"center",flexWrap:"wrap" }}>
+                          {isEditing && editDebtField === "endMonth" ? (
+                            <div style={{ display:"flex",gap:3,alignItems:"center" }}>
+                              <span style={{ fontSize:9,opacity:0.5 }}>Ends:</span>
+                              <input value={editDebtValue} onChange={e=>setEditDebtValue(e.target.value)} autoFocus
+                                style={{ width:70,padding:"2px 6px",borderRadius:5,border:"1px solid rgba(255,255,255,0.3)",backgroundColor:"rgba(255,255,255,0.1)",color:"#fff",fontSize:10,outline:"none",fontFamily:"'Nunito',sans-serif" }} />
+                              <button onClick={()=>updateDebtField(inst.id,"endMonth",editDebtValue)} style={{ padding:"2px 8px",borderRadius:5,border:"none",background:"#4ECDC4",color:"#fff",fontSize:9,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>OK</button>
+                            </div>
+                          ) : (
+                            <div onClick={()=>{setEditingDebt(inst.id);setEditDebtField("endMonth");setEditDebtValue(inst.endMonth||"")}} style={{ fontSize:10,opacity:0.5,cursor:"pointer",borderBottom:"1px dashed rgba(255,255,255,0.2)" }}>Ends: {inst.endMonth}</div>
+                          )}
+                          {isEditing && editDebtField === "remaining" ? (
+                            <div style={{ display:"flex",gap:3,alignItems:"center" }}>
+                              <input value={editDebtValue} onChange={e=>setEditDebtValue(e.target.value)} type="number" autoFocus
+                                style={{ width:40,padding:"2px 6px",borderRadius:5,border:"1px solid rgba(255,255,255,0.3)",backgroundColor:"rgba(255,255,255,0.1)",color:"#fff",fontSize:10,outline:"none",fontFamily:"'Nunito',sans-serif",textAlign:"center" }} />
+                              <span style={{ fontSize:9,opacity:0.5 }}>mo</span>
+                              <button onClick={()=>updateDebtField(inst.id,"remaining",editDebtValue)} style={{ padding:"2px 8px",borderRadius:5,border:"none",background:"#4ECDC4",color:"#fff",fontSize:9,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>OK</button>
+                            </div>
+                          ) : (
+                            <div onClick={()=>{setEditingDebt(inst.id);setEditDebtField("remaining");setEditDebtValue((inst.remaining||0).toString())}} style={{ fontSize:10,opacity:0.5,cursor:"pointer",borderBottom:"1px dashed rgba(255,255,255,0.2)" }}>({inst.remaining} months left)</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ textAlign:"right",flexShrink:0 }}>
+                      {/* Editable amount */}
+                      {!isVar && isEditing && editDebtField === "amount" ? (
+                        <div style={{ display:"flex",gap:3,alignItems:"center" }}>
+                          <input value={editDebtValue} onChange={e=>setEditDebtValue(e.target.value)} type="number" autoFocus
+                            style={{ width:75,padding:"4px 6px",borderRadius:6,border:"1px solid rgba(255,255,255,0.3)",backgroundColor:"rgba(255,255,255,0.1)",color:"#fff",fontSize:13,fontWeight:700,outline:"none",fontFamily:"'Nunito',sans-serif",textAlign:"right" }} />
+                          <button onClick={()=>updateDebtField(inst.id,"amount",editDebtValue)} style={{ padding:"4px 10px",borderRadius:6,border:"none",background:"#4ECDC4",color:"#fff",fontSize:10,fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>OK</button>
+                        </div>
+                      ) : (
+                        <div onClick={()=>{if(!isVar){setEditingDebt(inst.id);setEditDebtField("amount");setEditDebtValue(curAmt.toString())}}} style={{ fontSize:15,fontWeight:800,color:isDone?"#4ECDC4":curAmt>=500?"#FF6B6B":"#FFE66D",cursor:isVar?"default":"pointer" }}>{isDone?"DONE":formatRM2(curAmt)}</div>
+                      )}
+                      <div style={{ fontSize:9,opacity:0.4 }}>/month</div>
+                    </div>
+                  </div>
+
+                  {/* Progress bar for fixed-amount debts */}
+                  {!isDone&&!isVar&&(inst.remaining||0)>0&&<div style={{ marginTop:6 }}><ProgressBar value={Math.max(0,12-(inst.remaining||0))} max={12} color={(inst.remaining||0)<=2?"#4ECDC4":"#FFE66D"} height={5} showLabel={false} /></div>}
+
+                  {/* Variable amount schedule */}
+                  {isVar&&<div style={{ display:"flex",gap:3,marginTop:8,flexWrap:"wrap" }}>{inst.months.map((m,mi)=><div key={m} style={{ fontSize:8,padding:"2px 5px",borderRadius:5,fontWeight:600,backgroundColor:mi<=currentMonthIndex?"rgba(78,205,196,0.2)":"rgba(255,255,255,0.08)",color:mi<=currentMonthIndex?"#4ECDC4":"rgba(255,255,255,0.4)" }}>{m}: {formatRM(inst.amounts[mi])}</div>)}</div>}
+
+                  {/* Action buttons */}
+                  <div style={{ display:"flex",gap:6,marginTop:8,alignItems:"center" }}>
+                    {!isDone && !isVar && (
+                      <button onClick={()=>decrementDebtMonth(inst.id)} style={{ fontSize:9,padding:"4px 10px",borderRadius:6,border:"1px solid rgba(78,205,196,0.3)",backgroundColor:"rgba(78,205,196,0.1)",color:"#4ECDC4",fontWeight:700,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>{"\u2705"} Paid This Month</button>
+                    )}
+                    {!isDone && !isVar && (
+                      <button onClick={()=>markDebtPaid(inst.id)} style={{ fontSize:9,padding:"4px 10px",borderRadius:6,border:"1px solid rgba(78,205,196,0.3)",backgroundColor:"rgba(78,205,196,0.05)",color:"#4ECDC4",fontWeight:600,cursor:"pointer",fontFamily:"'Nunito',sans-serif" }}>{"\u{1F389}"} All Paid!</button>
+                    )}
+                    <button onClick={()=>removeDebt(inst.id)} style={{ fontSize:9,padding:"4px 8px",borderRadius:6,border:"1px solid rgba(255,107,107,0.3)",backgroundColor:"rgba(255,107,107,0.05)",color:"#FF6B6B",fontWeight:600,cursor:"pointer",fontFamily:"'Nunito',sans-serif",marginLeft:"auto" }}>{"\u2715"} Remove</button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Add new debt */}
+            {addingDebt ? (
+              <Card>
+                <div style={{ fontSize:12,fontWeight:700,marginBottom:8 }}>Add New Debt / Installment</div>
+                <InputField value={newDebtName} onChange={e=>setNewDebtName(e.target.value)} placeholder="Name (e.g. Shopee SPayLater)" style={{ marginBottom:6 }} />
+                <InputField value={newDebtAmount} onChange={e=>setNewDebtAmount(e.target.value)} placeholder="Monthly amount (RM)" type="number" style={{ marginBottom:6 }} />
+                <div style={{ display:"flex",gap:6,marginBottom:6 }}>
+                  <InputField value={newDebtEndMonth} onChange={e=>setNewDebtEndMonth(e.target.value)} placeholder="End month (e.g. Dec 26)" style={{ flex:1 }} />
+                  <InputField value={newDebtRemaining} onChange={e=>setNewDebtRemaining(e.target.value)} placeholder="Months left" type="number" style={{ flex:1 }} />
+                </div>
+                <div style={{ display:"flex",gap:6 }}>
+                  <Btn onClick={addDebt} disabled={!newDebtName.trim()} style={{ flex:1 }}>Add Debt</Btn>
+                  <Btn onClick={()=>{setAddingDebt(false);setNewDebtName("");setNewDebtAmount("");setNewDebtEndMonth("");setNewDebtRemaining("")}} color="rgba(255,255,255,0.1)" style={{ flex:1 }}>Cancel</Btn>
+                </div>
+              </Card>
+            ) : (
+              <button onClick={()=>setAddingDebt(true)} style={{ width:"100%",padding:10,borderRadius:10,border:"1px dashed rgba(255,255,255,0.2)",backgroundColor:"transparent",color:"rgba(255,255,255,0.4)",fontSize:12,cursor:"pointer",fontFamily:"'Nunito',sans-serif",marginBottom:10 }}>+ Add New Debt / Installment</button>
+            )}
+
+            <Card style={{ background:"rgba(255,230,109,0.1)",border:"1px solid rgba(255,230,109,0.2)",textAlign:"center",marginTop:4 }}>
+              <div style={{ fontSize:11,opacity:0.6 }}>Monthly Debt Load</div>
+              <div style={{ fontSize:26,fontWeight:900,color:"#FFE66D",marginTop:2 }}>{formatRM(installments.reduce((sum,inst)=>{if(inst.amounts)return sum+(inst.amounts[currentMonthIndex]||0);return (inst.remaining||0)>0?sum+(inst.amount||0):sum;},0))}</div>
+              <div style={{ fontSize:10,opacity:0.5,marginTop:3 }}>
+                {installments.length === 0
+                  ? "No debts tracked yet. Add one above if you have any!"
+                  : installments.filter(i=>!i.amounts&&(i.remaining||0)<=0).length > 0
+                  ? `${"\u{1F389}"} ${installments.filter(i=>!i.amounts&&(i.remaining||0)<=0).length} debt(s) fully paid!`
+                  : `${"\u{1F3AF}"} Keep going! Every payment = freedom!`}
+              </div>
+              {installments.length > 0 && <div style={{ fontSize:10,opacity:0.4,marginTop:3 }}>
+                Active: {installments.filter(i=>i.amounts||(i.remaining||0)>0).length} | Done: {installments.filter(i=>!i.amounts&&(i.remaining||0)<=0).length}
+              </div>}
+            </Card>
+          </div>
+        )}
+
+        {/* ===================== WISHLIST TAB ===================== */}
+        {tab === "wishlist" && (
+          <div style={{ animation:"slideUp 0.3s ease" }}>
+            <h2 style={{ fontSize:17,fontWeight:800,margin:"16px 0 4px",color:"#A8E6CF" }}>{"\u{1F4DD}"} Maybe Later</h2>
+            <p style={{ fontSize:11,opacity:0.5,margin:"0 0 12px" }}>Park wants here. Still want it in 30 days? Reconsider.</p>
+
+            <Card>
+              <InputField value={wishlistInput} onChange={e=>setWishlistInput(e.target.value)} placeholder="What do you want?" style={{ marginBottom:6 }} />
+              <div style={{ display:"flex",gap:6 }}>
+                <InputField value={wishlistPrice} onChange={e=>setWishlistPrice(e.target.value)} placeholder="Price (RM)" type="number" style={{ flex:1 }} />
+                <Btn onClick={addWishlistItem} disabled={!wishlistInput.trim()} color="#A8E6CF" style={{ color:"#1a1a2e" }}>Add</Btn>
+              </div>
+            </Card>
+
+            {(data.wishlist||[]).length===0?(
+              <div style={{ textAlign:"center",padding:30,opacity:0.4 }}><div style={{ fontSize:28,marginBottom:6 }}>{"\u{1FAD9}"}</div><div style={{ fontSize:12 }}>Empty! That's a good thing.</div></div>
+            ):(data.wishlist||[]).map(item=>{
+              const days = Math.floor((Date.now()-new Date(item.date).getTime())/86400000);
+              return (
+                <div key={item.id} style={{ display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 12px",marginBottom:4,borderRadius:8,backgroundColor:"rgba(255,255,255,0.05)",borderLeft:days>=30?"3px solid #4ECDC4":"3px solid rgba(255,255,255,0.15)" }}>
+                  <div><div style={{ fontSize:12,fontWeight:600 }}>{item.name}</div><div style={{ fontSize:9,opacity:0.5 }}>Added {days}d ago{days>=30&&" \u2014 Still want it? Maybe OK to buy."}</div></div>
+                  <div style={{ display:"flex",alignItems:"center",gap:6 }}>
+                    {item.price>0&&<span style={{ fontSize:11,fontWeight:700 }}>{formatRM(item.price)}</span>}
+                    <button onClick={()=>removeWishlistItem(item.id)} style={{ width:24,height:24,borderRadius:"50%",border:"none",backgroundColor:"rgba(255,107,107,0.2)",color:"#FF6B6B",fontSize:12,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center" }}>{"\u2715"}</button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {(data.wishlist||[]).length>0&&(
+              <div style={{ textAlign:"center",padding:10,borderRadius:8,background:"rgba(168,230,207,0.1)",marginTop:8,fontSize:11,opacity:0.7 }}>
+                {"\u{1F4A1}"} {(data.wishlist||[]).length} item(s) parked = {formatRM((data.wishlist||[]).reduce((s,w)=>s+(w.price||0),0))} NOT spent
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ===================== RULES TAB ===================== */}
+        {tab === "rules" && (
+          <div style={{ animation:"slideUp 0.3s ease" }}>
+            <h2 style={{ fontSize:17,fontWeight:800,margin:"16px 0 4px",color:"#FF8B94" }}>{"\u{1F4CB}"} My Rules</h2>
+            <p style={{ fontSize:11,opacity:0.5,margin:"0 0 12px" }}>Tap to edit. Toggle on/off. Add your own.</p>
+
+            {rules.map((r, i) => (
+              <div key={r.id} style={{
+                display:"flex",alignItems:"flex-start",gap:10,padding:"10px 12px",marginBottom:5,borderRadius:10,
+                backgroundColor:!r.active?"rgba(255,255,255,0.02)":r.important?"rgba(255,107,107,0.1)":"rgba(255,255,255,0.05)",
+                border:!r.active?"1px solid rgba(255,255,255,0.04)":r.important?"1px solid rgba(255,107,107,0.2)":"1px solid rgba(255,255,255,0.06)",
+                opacity:r.active?1:0.4,transition:"all 0.2s"
+              }}>
+                <span style={{ fontSize:18,flexShrink:0,marginTop:2 }}>{r.emoji}</span>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:9,fontWeight:700,color:"rgba(255,255,255,0.4)",marginBottom:2 }}>RULE {i+1}</div>
+                  {editingRule===r.id ? (
+                    <div style={{ display:"flex",gap:4 }}>
+                      <InputField value={editRuleText} onChange={e=>setEditRuleText(e.target.value)} style={{ flex:1,padding:"6px 8px",fontSize:12 }} />
+                      <Btn onClick={()=>updateRuleText(r.id,editRuleText)} style={{ padding:"6px 10px",fontSize:10 }}>OK</Btn>
+                    </div>
+                  ) : (
+                    <div onClick={()=>{setEditingRule(r.id);setEditRuleText(r.text)}} style={{ fontSize:12,fontWeight:r.important?700:400,lineHeight:1.4,cursor:"pointer" }}>{r.text}</div>
+                  )}
+                </div>
+                <div style={{ display:"flex",flexDirection:"column",gap:4,alignItems:"center" }}>
+                  <button onClick={()=>toggleRule(r.id)} style={{ width:36,height:20,borderRadius:10,border:"none",backgroundColor:r.active?"#4ECDC4":"rgba(255,255,255,0.15)",cursor:"pointer",position:"relative",transition:"all 0.2s" }}>
+                    <div style={{ width:16,height:16,borderRadius:"50%",backgroundColor:"#fff",position:"absolute",top:2,left:r.active?18:2,transition:"left 0.2s" }} />
+                  </button>
+                  <button onClick={()=>removeRule(r.id)} style={{ fontSize:8,color:"rgba(255,255,255,0.3)",background:"none",border:"none",cursor:"pointer" }}>{"\u2715"}</button>
+                </div>
+              </div>
+            ))}
+
+            {/* Add rule */}
+            {addingRule ? (
+              <Card>
+                <div style={{ fontSize:12,fontWeight:700,marginBottom:6 }}>Add New Rule</div>
+                <div style={{ display:"flex",gap:6,marginBottom:6 }}>
+                  <InputField value={newRuleEmoji} onChange={e=>setNewRuleEmoji(e.target.value)} style={{ width:50,textAlign:"center",padding:"6px" }} />
+                  <InputField value={newRuleText} onChange={e=>setNewRuleText(e.target.value)} placeholder="Your rule..." style={{ flex:1 }} />
+                </div>
+                <div style={{ display:"flex",gap:6 }}>
+                  <Btn onClick={addRule} disabled={!newRuleText.trim()} style={{ flex:1 }}>Add Rule</Btn>
+                  <Btn onClick={()=>setAddingRule(false)} color="rgba(255,255,255,0.1)" style={{ flex:1 }}>Cancel</Btn>
+                </div>
+              </Card>
+            ) : (
+              <button onClick={()=>setAddingRule(true)} style={{ width:"100%",padding:10,borderRadius:10,border:"1px dashed rgba(255,255,255,0.2)",backgroundColor:"transparent",color:"rgba(255,255,255,0.4)",fontSize:12,cursor:"pointer",fontFamily:"'Nunito',sans-serif",marginBottom:10 }}>+ Add Your Own Rule</button>
+            )}
+
+            {/* Remember your why */}
+            <Card style={{ background:"linear-gradient(135deg,rgba(255,139,148,0.1),rgba(255,230,109,0.1))",border:"1px solid rgba(255,255,255,0.1)",textAlign:"center",marginTop:8 }}>
+              <div style={{ fontSize:13,fontWeight:700,marginBottom:3 }}>{"\u{1F3AF}"} Remember Your Why</div>
+              <div style={{ fontSize:11,opacity:0.7,lineHeight:1.5 }}>
+                You're building financial freedom.<br />
+                Emergency fund. Dream purchases. Independence.<br />
+                <strong style={{ color:"#FFE66D" }}>Your money. Your choice.</strong>
+              </div>
+            </Card>
+          </div>
+        )}
+      </div>
+
+      {/* BOTTOM NAV */}
+      <div className="bottom-nav" style={{ position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:480,display:"flex",backgroundColor:"rgba(26,26,46,0.97)",borderTop:"1px solid rgba(255,255,255,0.1)",backdropFilter:"blur(10px)",WebkitBackdropFilter:"blur(10px)",zIndex:100 }}>
+        <TabButton active={tab==="impulse"} onClick={()=>setTab("impulse")} icon={"\u{1F6D1}"} label="Need It?" />
+        <TabButton active={tab==="budget"} onClick={()=>setTab("budget")} icon={"\u{1F4CA}"} label="Budget" />
+        <TabButton active={tab==="savings"} onClick={()=>setTab("savings")} icon={"\u{1F4B0}"} label="Savings" />
+        <TabButton active={tab==="debt"} onClick={()=>setTab("debt")} icon={"\u{1F4C9}"} label="Debt" />
+        <TabButton active={tab==="wishlist"} onClick={()=>setTab("wishlist")} icon={"\u{1F4DD}"} label="Later" />
+        <TabButton active={tab==="rules"} onClick={()=>setTab("rules")} icon={"\u{1F4CB}"} label="Rules" />
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+
+  <!-- Register Service Worker for PWA -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
