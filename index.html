@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Budget Buddy - Impulse & ADHD Friendly</title>
+  <title>PennyPause - Impulse & ADHD Friendly</title>
 
   <!-- PWA Meta -->
   <link rel="manifest" href="manifest.json" />
@@ -12,7 +12,7 @@
   <!-- iOS PWA Meta -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Budget Buddy" />
+  <meta name="apple-mobile-web-app-title" content="PennyPause" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="152x152" href="icons/icon-152.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
@@ -92,7 +92,7 @@ const getLevel = (saved) => {
   return { level: 0, title: "\u{1F95A} Not Started", color: "#BDBDBD", next: 100 };
 };
 
-const STORAGE_KEY = "budget-buddy-v4";
+const STORAGE_KEY = "pennypause-v4";
 const loadData = () => {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
@@ -461,7 +461,7 @@ function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "budget-buddy-backup-" + new Date().toISOString().slice(0,10) + ".json";
+    a.download = "pennypause-backup-" + new Date().toISOString().slice(0,10) + ".json";
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -635,7 +635,7 @@ function App() {
               <Btn onClick={exportData} color="rgba(255,255,255,0.1)" style={{ border:"1px solid rgba(255,255,255,0.2)",textAlign:"center" }}>{"\u{1F4E5}"} Export Data (Backup)</Btn>
               <Btn onClick={importData} color="rgba(255,255,255,0.1)" style={{ border:"1px solid rgba(255,255,255,0.2)",textAlign:"center" }}>{"\u{1F4E4}"} Import Data (Restore)</Btn>
               <Btn onClick={resetAll} color="rgba(255,107,107,0.15)" style={{ border:"1px solid rgba(255,107,107,0.3)",color:"#FF6B6B",textAlign:"center" }}>{"\u{1F5D1}\uFE0F"} Reset All Data</Btn>
-              <div style={{ fontSize:10,opacity:0.4,textAlign:"center",marginTop:4 }}>Budget Buddy v{APP_VERSION} | Data stored locally on this device</div>
+              <div style={{ fontSize:10,opacity:0.4,textAlign:"center",marginTop:4 }}>PennyPause v{APP_VERSION} | Data stored locally on this device</div>
             </div>
           </Card>
         </div>
@@ -647,7 +647,7 @@ function App() {
           <div style={{ maxWidth:380,width:"100%",background:"linear-gradient(135deg,#1e2a4a,#1a1a2e)",borderRadius:24,padding:"28px 22px",border:"1px solid rgba(255,230,109,0.2)",maxHeight:"85vh",overflow:"auto" }}>
             <div style={{ textAlign:"center",marginBottom:20 }}>
               <div style={{ fontSize:40,marginBottom:8 }}>{"\u{1F44B}"}</div>
-              <div style={{ fontSize:22,fontWeight:900,color:"#fff" }}>Welcome to Budget Buddy!</div>
+              <div style={{ fontSize:22,fontWeight:900,color:"#fff" }}>Welcome to PennyPause!</div>
               <div style={{ fontSize:12,opacity:0.6,marginTop:6,lineHeight:1.6 }}>Your ADHD-friendly money companion. Here's how to get started:</div>
             </div>
 

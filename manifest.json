@@ -1,7 +1,7 @@
 {
-  "name": "Budget Buddy - Impulse & ADHD Friendly",
-  "short_name": "Budget Buddy",
-  "description": "Track budgets, fight impulse spending, and build savings. Designed for people with ADHD and impulse spending habits.",
+  "name": "PennyPause - Impulse & ADHD Friendly",
+  "short_name": "PennyPause",
+  "description": "Pause before you spend. Track budgets, fight impulse spending, and build savings. Designed for people with ADHD and impulse spending habits.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#1a1a2e",

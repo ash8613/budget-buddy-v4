@@ -1,4 +1,4 @@
-const CACHE_NAME = 'budget-buddy-v4';
+const CACHE_NAME = 'pennypause-v4';
 const ASSETS = [
   '/',
   '/index.html',
